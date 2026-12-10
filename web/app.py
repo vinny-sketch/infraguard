@@ -1,31 +1,16 @@
 ﻿import os
+
 import requests
-from flask import Flask, render_template_string, jsonify, request
+from flask import Flask, jsonify, render_template_string, request
 
 app = Flask(__name__)
 
-QUOTES_URL = os.environ.get("QUOTES_URL")
 QUOTES_API_BASE_URL = os.environ.get("QUOTES_API_BASE_URL")
 
 
 @app.get("/")
 def home():
-    if not QUOTES_URL or not QUOTES_API_BASE_URL:
-        return "Quote API environment variables are not configured.", 503
-
-    message = None
-    message_type = None
-
-    try:
-        response = requests.get(QUOTES_URL, timeout=5)
-        response.raise_for_status()
-        quote = response.json()
-
-    except requests.RequestException:
-        return "The quotes API is currently unavailable.", 503
-    except (ValueError, KeyError, TypeError):
-        return "The quotes API returned an invalid response.", 502
-
+    # The homepage must remain available even when the Quotes API is down.
     return render_template_string("""
     <!DOCTYPE html>
     <html lang="en">
@@ -91,11 +76,17 @@ def home():
             <h1>InfraGuard</h1>
             <p>Microservices Inspiration</p>
 
-            <p class="quote">"{{ quote.quote }}"</p>
-            <p class="author">— {{ quote.author }}</p>
+            <p class="quote" id="quote" aria-live="polite">
+                Loading today's quote...
+            </p>
+            <p class="author" id="author"></p>
+            <p class="message error" id="quote-status" role="status"></p>
+
+            <button type="button" id="refresh-quote">
+                Get another quote
+            </button>
 
             <p>Powered by quotes-api</p>
-            <a href="/">Get another quote</a>
 
             <hr style="border-color:#475569; margin:30px 0;">
 
@@ -118,20 +109,74 @@ def home():
                 >
                 <button type="submit">Submit Quote</button>
             </form>
-
-            {% if message %}
-                <p class="message {{ message_type }}">{{ message }}</p>
-            {% endif %}
         </div>
+
+        <script>
+            async function loadQuote() {
+                const quoteElement = document.getElementById("quote");
+                const authorElement = document.getElementById("author");
+                const statusElement = document.getElementById("quote-status");
+
+                const controller = new AbortController();
+                const timeoutId = window.setTimeout(
+                    () => controller.abort(),
+                    4000
+                );
+
+                quoteElement.textContent = "Loading today's quote...";
+                authorElement.textContent = "";
+                statusElement.textContent = "";
+
+                try {
+                    const response = await fetch("/api/quote", {
+                        method: "GET",
+                        headers: { "Accept": "application/json" },
+                        signal: controller.signal
+                    });
+
+                    const data = await response.json().catch(() => ({}));
+
+                    if (!response.ok) {
+                        throw new Error("Quotes API request failed");
+                    }
+
+                    if (
+                        !data ||
+                        typeof data.quote !== "string" ||
+                        typeof data.author !== "string"
+                    ) {
+                        throw new Error("Invalid quote response");
+                    }
+
+                    quoteElement.textContent = '"' + data.quote + '"';
+                    authorElement.textContent = "— " + data.author;
+
+                } catch (error) {
+                    quoteElement.textContent =
+                        "Quotes are unavailable right now.";
+                    authorElement.textContent = "";
+                    statusElement.textContent =
+                        "Please try again shortly.";
+                } finally {
+                    window.clearTimeout(timeoutId);
+                }
+            }
+
+            document
+                .getElementById("refresh-quote")
+                .addEventListener("click", loadQuote);
+
+            loadQuote();
+        </script>
     </body>
     </html>
-    """, quote=quote, message=message, message_type=message_type)
+    """)
 
 
 @app.post("/submit")
 def submit_quote():
     if not QUOTES_API_BASE_URL:
-        return "Quote API URL is not configured.", 503
+        return "Quotes are unavailable right now.", 503
 
     quote = request.form.get("quote", "").strip()
     author = request.form.get("author", "").strip()
@@ -148,9 +193,18 @@ def submit_quote():
         response.raise_for_status()
 
     except requests.HTTPError:
-        return "The quote could not be saved. Please check your input.", 400
+        if response.status_code == 400:
+            return (
+                "The quote could not be saved. Please check your input.",
+                400
+            )
+
+        app.logger.exception("Quotes API returned an HTTP error")
+        return "Quotes are unavailable right now. Please try again shortly.", 503
+
     except requests.RequestException:
-        return "The quotes API is currently unavailable.", 503
+        app.logger.exception("Quotes API is unavailable during submission")
+        return "Quotes are unavailable right now. Please try again shortly.", 503
 
     return """
     <html>

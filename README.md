@@ -1,18 +1,18 @@
 ﻿# InfraGuard
 
-A beginner-friendly DevOps project demonstrating containerized microservices, Docker Compose orchestration, PostgreSQL integration, persistent storage, and service health checks.
+A beginner-friendly DevOps project demonstrating containerized microservices, Docker Compose orchestration, Nginx reverse proxying, PostgreSQL persistence, health checks, and graceful service failure handling.
 
 ## Project Overview
 
-InfraGuard consists of three services:
+The Week 2 baseline consists of three application services. Week 3 adds Nginx as the single public entry point:
 
 - **web:** A Flask frontend that displays motivational quotes and provides a form for submitting new quotes.
 - **quotes-api:** A Flask REST API that retrieves, stores, and serves quotes.
 - **db:** A PostgreSQL database that stores quotes persistently.
 
-Docker Compose orchestrates all three services and manages their networking and dependencies.
+In the Week 2 baseline, Docker Compose orchestrates the three application services and manages their networking and dependencies.
 
-## Architecture
+## Week 2 Baseline Architecture
 
 ```mermaid
 flowchart TD
@@ -38,6 +38,7 @@ flowchart TD
 - Docker
 - Docker Compose
 - Docker Bridge Networking
+- Nginx Reverse Proxy
 - Git and GitHub
 
 ## Project Structure
@@ -53,6 +54,9 @@ infraguard/
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── docker-compose.yml
+├── docker-compose.week3.yml
+├── nginx/
+│   └── nginx.conf
 ├── .env
 ├── .env.example
 ├── .gitignore
@@ -258,3 +262,191 @@ Docker's internal DNS resolves these service names, allowing communication witho
 
 - Week 1: Core implementation and Docker integration completed.
 - Week 2: Docker Compose orchestration, PostgreSQL integration, quote submission, health checks, and persistence tested successfully.
+
+## Week 3: Nginx Gateway and Failure Handling
+
+Week 3 introduces Nginx as a reverse proxy and the single public entry point for the application.
+
+### Week 3 Architecture
+
+```mermaid
+flowchart TD
+    U[User Browser]
+    N[Nginx Gateway :8082]
+    W[Web Container :8080]
+    A[Quotes API :5000]
+    D[(PostgreSQL)]
+    V[Week 3 Persistent Volume]
+
+    U --> N
+    N -->|/| W
+    N -->|/api/| A
+    W -->|Internal HTTP| A
+    A --> D
+    D --> V
+```
+
+### Gateway Routing
+
+Nginx routes incoming requests to the appropriate internal service:
+
+| Public route | Destination |
+|---|---|
+| `/` | Web frontend |
+| `/api/quote` | Quotes API `/quote` |
+| `/api/health` | Quotes API `/health` |
+
+Only Nginx publishes a host port. The web and Quotes API containers are accessible through the internal Docker network.
+
+The Week 3 local gateway is available at:
+
+`http://localhost:8082`
+
+Port 8082 is used because port 8080 was already occupied by another local Docker service.
+
+### Starting Week 3
+
+Build and start the Week 3 environment:
+
+```powershell
+docker compose -p infraguard-week3 -f docker-compose.week3.yml up --build -d
+```
+
+Check the services:
+
+```powershell
+docker compose -p infraguard-week3 -f docker-compose.week3.yml ps
+```
+
+Open the application:
+
+`http://localhost:8082`
+
+### Health Checks and Restart Policies
+
+The Week 3 configuration includes:
+
+- PostgreSQL health checks using `pg_isready`.
+- Web application health checks through `/health`.
+- Quotes API health checks through `/health`.
+- `restart: unless-stopped` for the application services and database.
+
+### Graceful Failure Handling
+
+The web frontend retrieves quotes through the Nginx `/api/` route.
+
+If the Quotes API becomes unavailable:
+
+- The homepage remains accessible.
+- The frontend request uses a four-second timeout.
+- The browser displays a friendly fallback message:
+
+  **Quotes are unavailable right now. Please try again shortly.**
+
+- The application does not expose a raw backend exception to the user.
+- Restarting the API restores normal quote retrieval.
+
+### API Error Handling
+
+The Quotes API returns structured JSON responses:
+
+| Situation | HTTP status |
+|---|---:|
+| Successful quote retrieval | 200 |
+| Successful quote submission | 201 |
+| Empty or invalid quote | 400 |
+| Database operation failure | 500 |
+| Database health check failure | 503 |
+
+Database operation failures return:
+
+```json
+{
+  "error": "Database operation failed"
+}
+```
+
+### Failure and Recovery Tests
+
+Stop only the Week 3 Quotes API:
+
+```powershell
+docker compose -p infraguard-week3 -f docker-compose.week3.yml stop quotes-api
+```
+
+Verify that the homepage remains available:
+
+```powershell
+Invoke-WebRequest http://localhost:8082/
+```
+
+Test the API gateway while the API is stopped:
+
+```powershell
+try {
+    Invoke-WebRequest http://localhost:8082/api/quote
+} catch {
+    Write-Host "Gateway response: $([int]$_.Exception.Response.StatusCode)"
+}
+```
+
+Restart the API:
+
+```powershell
+docker compose -p infraguard-week3 -f docker-compose.week3.yml start quotes-api
+```
+
+Check recovery:
+
+```powershell
+docker compose -p infraguard-week3 -f docker-compose.week3.yml ps
+Invoke-RestMethod http://localhost:8082/api/quote
+```
+
+Test empty quote validation:
+
+```powershell
+$body = @{
+    quote = ""
+    author = "Test User"
+} | ConvertTo-Json -Compress
+
+try {
+    Invoke-WebRequest `
+        -Uri "http://localhost:8082/api/quote" `
+        -Method POST `
+        -ContentType "application/json" `
+        -Body $body
+} catch {
+    Write-Host "HTTP status: $([int]$_.Exception.Response.StatusCode)"
+    $_.ErrorDetails.Message
+}
+```
+
+### Database Isolation
+
+Week 3 uses its own persistent volume:
+
+`infraguard_week3_postgres_data`
+
+This is separate from the Week 2 volume:
+
+`infraguard_week2_postgres_data`
+
+The two environments can therefore be operated independently.
+
+To stop the Week 3 environment without deleting its persistent data:
+
+```powershell
+docker compose -p infraguard-week3 -f docker-compose.week3.yml down
+```
+
+### Week 3 Outcome
+
+- Nginx reverse proxy configured.
+- Single public gateway entry point.
+- Internal-only web and API services.
+- Health checks and restart policies.
+- Friendly frontend behaviour during API failure.
+- Structured API validation and database error responses.
+- Service recovery verified.
