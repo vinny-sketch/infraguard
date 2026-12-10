@@ -11,9 +11,13 @@ __pycache__/
 # Environment variables and secrets
 .env
 .env.*
+!.env.example
 
 # IDE and operating system files
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local Week 1 backup
+week1-backup/
