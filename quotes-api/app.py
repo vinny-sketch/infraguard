@@ -1,4 +1,4 @@
-﻿import os
+import os
 import random
 import time
 
@@ -100,7 +100,7 @@ def get_quote():
 
     except psycopg.Error:
         app.logger.exception("Failed to retrieve quote")
-        return jsonify({"error": "Database operation failed"}), 503
+        return jsonify({"error": "Database operation failed"}), 500
 
 
 @app.post("/quote")
@@ -139,7 +139,7 @@ def add_quote():
 
     except psycopg.Error:
         app.logger.exception("Failed to save quote")
-        return jsonify({"error": "Database operation failed"}), 503
+        return jsonify({"error": "Database operation failed"}), 500
 
 
 @app.get("/health")
