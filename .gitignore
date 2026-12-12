@@ -21,3 +21,14 @@ Thumbs.db
 
 # Local Week 1 backup
 week1-backup/
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tflock
+.terraform.tfstate.lock.info
+crash.log
+crash.*.log
+*.tfvars
+!*.tfvars.example
